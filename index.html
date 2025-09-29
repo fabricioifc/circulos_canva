@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Rede de Nós</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: Arial;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+
+        body>svg {
+            flex: 1;
+            border: 1px solid #ccc;
+            background: #f9f9f9;
+            display: block;
+        }
+
+        .node {
+            cursor: grab;
+            transition: opacity 0.2s, fill 0.2s;
+        }
+
+        .node text {
+            font-size: 12px;
+            text-anchor: middle;
+            pointer-events: none;
+        }
+
+        .link {
+            stroke: #999;
+            stroke-opacity: 0.6;
+            transition: opacity 0.2s;
+        }
+
+        .label-input {
+            position: absolute;
+            width: 60px;
+            padding: 4px;
+            font-size: 12px;
+            border-radius: 6px;
+            border: 1px solid #333;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+            text-align: center;
+            display: none;
+            transition: all 0.2s;
+            z-index: 10;
+        }
+
+        .highlight circle {
+            fill: orange !important;
+        }
+
+        .dimmed {
+            opacity: 0.2;
+        }
+    </style>
+</head>
+
+<body>
+    <h3 style="margin: 8px;">Rede de Nós (valores independentes)</h3>
+    <p style="margin: 0 8px 8px 8px;">🖱️ Duplo clique em um nó cria outro conectado.
+        🖱️ Clique em um nó para editar valor.
+        ⌨️ Selecione um nó e pressione <b>Delete</b> para remover.</p>
+
+    <svg id="graph"></svg>
+    <input type="number" id="valueInput" class="label-input" step="0.1">
+
+    <script>
+        const svg = d3.select("#graph");
+        const valueInput = document.getElementById("valueInput");
+
+        let nodes = [
+            { id: 0, label: "A", ownValue: 100, x: 200, y: 200 }
+        ];
+
+        let links = [];
+        let selectedNode = null;
+
+        let link = svg.append("g").attr("stroke-width", 2).selectAll("line");
+        let node = svg.append("g").selectAll("g");
+
+        function update() {
+            link = link.data(links);
+            link.exit().remove();
+            link = link.enter().append("line")
+                .attr("class", "link")
+                .merge(link);
+
+            node = node.data(nodes, d => d.id);
+            node.exit().remove();
+
+            const nodeEnter = node.enter().append("g")
+                .attr("class", "node")
+                .attr("transform", d => `translate(${d.x},${d.y})`)
+                .call(d3.drag()
+                    .on("start", dragStart)
+                    .on("drag", dragged)
+                    .on("end", dragEnd)
+                )
+                .on("dblclick", (event, d) => {
+                    const novoId = nodes.length;
+                    const newNode = { id: novoId, label: String.fromCharCode(65 + novoId), ownValue: 0, x: d.x + 80, y: d.y };
+                    nodes.push(newNode);
+                    links.push({ source: d.id, target: novoId });
+                    update();
+                })
+                .on("click", (event, d) => {
+                    selectedNode = d;
+                    showInput(d);
+                });
+
+            nodeEnter.append("circle")
+                .attr("r", 25)
+                .attr("fill", "lightblue")
+                .attr("stroke", "#333");
+
+            nodeEnter.append("text")
+                .attr("dy", 4)
+                .text(d => `${d.label} (${d.ownValue})`);
+
+            node = nodeEnter.merge(node);
+
+            ticked();
+        }
+
+        function dragged(event, d) {
+            d.x = event.x;
+            d.y = event.y;
+            ticked();
+            if (selectedNode && selectedNode.id === d.id) {
+                showInput(d);
+            }
+        }
+
+        function dragStart(event, d) { highlightNode(d); }
+        function dragEnd() { clearHighlight(); }
+
+        function ticked() {
+            link
+                .attr("x1", d => getNode(d.source).x)
+                .attr("y1", d => getNode(d.source).y)
+                .attr("x2", d => getNode(d.target).x)
+                .attr("y2", d => getNode(d.target).y);
+
+            node.attr("transform", d => `translate(${d.x},${d.y})`);
+            node.select("text").text(d => `${d.label} (${d.ownValue})`);
+        }
+
+        function getNode(idOrObj) {
+            return typeof idOrObj === "object" ? idOrObj : nodes.find(n => n.id === idOrObj);
+        }
+
+        function highlightNode(d) {
+            node.classed("dimmed", n => n.id !== d.id);
+            link.classed("dimmed", true);
+            d3.selectAll(".node").classed("highlight", n => n.id === d.id);
+        }
+
+        function clearHighlight() {
+            node.classed("dimmed", false).classed("highlight", false);
+            link.classed("dimmed", false);
+        }
+
+        function showInput(d) {
+            const bbox = { x: d.x - 30, y: d.y - 15 };
+            valueInput.style.left = `${bbox.x}px`;
+            valueInput.style.top = `${bbox.y}px`;
+            valueInput.value = d.ownValue;
+            valueInput.style.display = "block";
+            valueInput.focus();
+            valueInput.select();
+
+            function aplicar() {
+                d.ownValue = parseFloat(valueInput.value) || 0;
+                valueInput.style.display = "none";
+                selectedNode = null;
+                ticked();
+                valueInput.removeEventListener("blur", aplicar);
+                valueInput.removeEventListener("keydown", keyHandler);
+            }
+
+            function keyHandler(e) {
+                if (e.key === "Enter") aplicar();
+                if (e.key === "Escape") { valueInput.style.display = "none"; selectedNode = null; }
+            }
+
+            valueInput.addEventListener("blur", aplicar);
+            valueInput.addEventListener("keydown", keyHandler);
+        }
+
+        // Função para verificar se um nó pode ser removido
+        function podeRemover(node) {
+            if (node.id === 0) return false; // nunca remove nó inicial
+            if (nodes.length === 1) return false; // se for o único nó restante
+            const filhos = links.filter(l => l.source === node.id);
+            if (filhos.length > 0) return false; // não remove nó com filhos
+            const conexaoInicial = links.filter(l => l.source === 0);
+            if (conexaoInicial.length === 1 && conexaoInicial[0].target === node.id) return false; // último nó ligado ao inicial
+            return true;
+        }
+
+        // Delete para remover nó
+        window.addEventListener("keydown", (e) => {
+            if (e.key === "Delete" && selectedNode) {
+                if (podeRemover(selectedNode)) {
+                    links = links.filter(l => l.source !== selectedNode.id && l.target !== selectedNode.id);
+                    nodes = nodes.filter(n => n.id !== selectedNode.id);
+                    selectedNode = null;
+                    clearHighlight();
+                    update();
+                } else {
+                    alert("Este nó não pode ser removido devido às regras de segurança.");
+                }
+            }
+        });
+
+        update();
+    </script>
+</body>
+
+</html>
